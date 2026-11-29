@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from collections import Counter
 
 import pygeomtools
 import pytest
@@ -23,6 +24,74 @@ for cfg in list(cfgs_to_overlap_test.keys()):
     cfgs_to_overlap_test[f"{cfg}_detailed"] = cfgs_to_overlap_test[cfg] | {"use_detailed_fiber_model": True}
 
 pytestmark = pytest.mark.needs_remage
+
+
+def overlap_findings(log: str) -> list[tuple[str, str]]:
+    """Return the problems found in the remage output `log`, as (key, detail).
+
+    The key names the problem without numbers (e.g. the overlapping volume
+    pair) so that it is the same for all geometries that have it. Reports each
+    Geant4 overlap warning (GeomVol1002) and, for the geantino check, the first
+    error of each geantino with the number of geantinos that hit it. Later
+    errors of a geantino follow from its first one. remage warnings are reported
+    only if nothing else is found.
+    """
+    findings = []
+
+    for block in re.findall(r"G4Exception-START.*?G4Exception-END", log, re.DOTALL):
+        lines = [line.strip() for line in block.splitlines()[1:-1]]
+        code = lines[0].removeprefix("*** G4Exception : ")
+        text = " ".join(
+            line for line in lines[1:] if line and not line.startswith(("issued by", "NOTE:", "***"))
+        )
+        volumes = sorted(set(re.findall(r"(\w+)(?::\d+)? \(G4\w+\)", text)))
+        key = f"{code}: {' ↔ '.join(volumes)}" if volumes else f"{code}: {text}"
+        findings.append((key, f"{code}: {text}"))
+
+    first_errors: dict[str, tuple[str, str]] = {}
+    other: Counter[str] = Counter()
+    warnings: Counter[str] = Counter()
+    for line in log.splitlines():
+        m = re.match(r"^\[Error ---> \[(\d+)\] (.*?), steps: (.*)$", line)
+        if m:
+            first_errors.setdefault(m[1], (m[2], m[3].strip()))
+        elif re.match(r"^\[(Error|Fatal)\b", line):
+            other[line.strip()] += 1
+        elif line.startswith("[Warning"):
+            warnings[line.strip()] += 1
+
+    errors = Counter(msg for msg, _ in first_errors.values())
+    for msg, n in errors.most_common():
+        steps = next(s for m, s in first_errors.values() if m == msg)
+        m = re.match(r"post-step (\w+) is no daughter of pre-step (\w+)", msg)
+        key = f"geantino: {' ↔ '.join(sorted(m.groups()))}" if m else msg
+        findings.append((key, f"{msg} ({n} geantinos, e.g. steps: {steps})"))
+
+    for counts in (other, warnings):
+        findings += [(line, f"{line} (x{n})" if n > 1 else line) for line, n in counts.items()]
+        if findings:
+            break
+
+    return findings
+
+
+def check_remage_output(request, capfd, ec: int, ok_codes: tuple[int, ...]) -> None:
+    """Fail the test with the problems found in the remage output, if any."""
+    out, err = capfd.readouterr()
+    if ec in ok_codes:
+        return
+
+    findings = overlap_findings(out + err)
+    request.node.user_properties.append(("remage_findings", sorted({key for key, _ in findings})))
+
+    report = [detail for _, detail in findings] or [
+        "no problem found in the remage output, last lines:",
+        *(out + err).splitlines()[-20:],
+    ]
+    pytest.fail(
+        f"remage exit code {ec}\n" + "\n".join(f"  {line}" for line in report),
+        pytrace=False,
+    )
 
 
 @pytest.fixture(params=list(cfgs_to_overlap_test.keys()))
@@ -146,7 +215,7 @@ def test_performance(gdml_file, capfd):
     assert event_rate > 1_000
 
 
-def test_overlaps(gdml_file_for_overlap_check):
+def test_overlaps(gdml_file_for_overlap_check, request, capfd):
     from remage import remage_run
 
     macro = [
@@ -156,10 +225,11 @@ def test_overlaps(gdml_file_for_overlap_check):
         "/run/initialize",
     ]
 
-    remage_run(macro, gdml_files=str(gdml_file_for_overlap_check), raise_on_error=True, raise_on_warning=True)
+    ec, _ = remage_run(macro, gdml_files=str(gdml_file_for_overlap_check), raise_on_error=False)
+    check_remage_output(request, capfd, ec, ok_codes=(0,))
 
 
-def test_surface_overlaps(gdml_file_for_surface_check):
+def test_surface_overlaps(gdml_file_for_surface_check, request, capfd):
     from remage import remage_run
 
     macro = [
@@ -182,6 +252,6 @@ def test_surface_overlaps(gdml_file_for_surface_check):
         "/run/beamOn       100000",
     ]
 
-    remage_run(
-        macro, gdml_files=str(gdml_file_for_surface_check), raise_on_error=True, raise_on_warning=False
-    )
+    # exit code 2: remage warnings only, the geantino check reports errors
+    ec, _ = remage_run(macro, gdml_files=str(gdml_file_for_surface_check), raise_on_error=False)
+    check_remage_output(request, capfd, ec, ok_codes=(0, 2))

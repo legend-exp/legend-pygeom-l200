@@ -171,5 +171,5 @@ test = { features = ["test"], solve-group = "default" }
 
 [tool.pixi.feature.test.tasks]
 test-python = { description = "Run the tests that do not need remage", cmd = "pytest -vvv" }
-test-remage = { description = "Run the tests that need remage (geometry overlap and performance checks)", cmd = "pytest -vvv -m needs_remage" }
+test-remage = { description = "Run the tests that need remage (geometry overlap and performance checks)", cmd = "pytest -v -rfE -m needs_remage --tb=short --show-capture=no" }
 test = { description = "Run all tests", depends-on = ["test-python", "test-remage"] }
