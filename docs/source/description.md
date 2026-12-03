@@ -50,6 +50,8 @@ parts:
   `hpge_assembly_plate_pen_{NAME}` where `{NAME}` is the detector name.
 - for some detectors there are also top pen rings named
   `hpge_assembly_top_ring_pen_{NAME}`,
+- optional PEN microshrouds (see {doc}`cfg-geometry`) around single detectors
+  are built from several parts named `hpge_assembly_microshroud_pen_{NAME}_.*`.
 - the HPGe detectors are supported by a copper support structure, all parts of
   this structure are made of electroformed copper and have physical volumes
   prefixed with `hpge_string_support_.*_copper_`.
