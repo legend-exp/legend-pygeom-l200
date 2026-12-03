@@ -23,6 +23,18 @@ if not public_geom:
 for cfg in list(cfgs_to_overlap_test.keys()):
     cfgs_to_overlap_test[f"{cfg}_detailed"] = cfgs_to_overlap_test[cfg] | {"use_detailed_fiber_model": True}
 
+# optional PEN microshrouds around all detectors.
+microshroud_cfg = {"hpge_microshrouds": {"detectors": "all"}}
+cfgs_to_overlap_test["public_microshroud"] = {"config": microshroud_cfg, "public_geometry": True}
+if not public_geom:
+    cfgs_to_overlap_test |= {
+        "cfg01_microshroud": {"config": microshroud_cfg, "public_geometry": False},
+        "cfg09_microshroud": {
+            "config": {"metadata_timestamp": "20250716T161517Z"} | microshroud_cfg,
+            "public_geometry": False,
+        },
+    }
+
 pytestmark = pytest.mark.needs_remage
 
 
@@ -120,19 +132,20 @@ def gdml_file(tmp_path):
     return gdml_file
 
 
-@pytest.fixture
-def gdml_file_for_surface_check(tmp_path):
+@pytest.fixture(params=["default", "microshroud"])
+def gdml_file_for_surface_check(tmp_path, request):
     from pygeoml200 import core
 
     registry = core.construct(
         assemblies=core.DEFINED_ASSEMBLIES - {"fibers"},
         config={
             "watertank_no_pmts": True,
+            **(microshroud_cfg if request.param == "microshroud" else {}),
         },
         public_geometry=public_geom,
     )
 
-    gdml_file = tmp_path / "l200-surface-overlap-check.gdml"
+    gdml_file = tmp_path / f"l200-surface-overlap-check-{request.param}.gdml"
     logging.getLogger("pyg4ometry").setLevel(logging.ERROR)
     pygeomtools.write_pygeom(registry, gdml_file)
 
@@ -213,6 +226,36 @@ def test_performance(gdml_file, capfd):
 
     assert runtime > 1
     assert event_rate > 1_000
+
+
+def test_microshroud_performance_impact(tmp_path, capfd):
+    """Compare the event rate with and without microshrouds, for geantinos started in the detectors."""
+    from pygeoml200 import core
+
+    logging.getLogger("pyg4ometry").setLevel(logging.ERROR)
+    macro = """
+    /RMG/Geometry/GDMLDisableOverlapCheck
+
+    /run/initialize
+
+    /RMG/Generator/Select GPS
+    /gps/particle geantino
+    /gps/ang/type iso
+
+    /RMG/Generator/Confine Volume
+    /RMG/Generator/Confinement/Physical/AddVolume V.*
+
+    /run/beamOn 50000
+    """
+
+    event_rates = {}
+    for name, config in {"none": {}, "microshroud": microshroud_cfg}.items():
+        gdml_file = tmp_path / f"l200-{name}.gdml"
+        pygeomtools.write_pygeom(core.construct(config=config, public_geometry=public_geom), gdml_file)
+        _, event_rates[name] = _benchmark(macro, gdml_file, capfd)
+
+    # measured: a ratio of 0.99 ± 0.02 (full cfg09 geometry), the threshold leaves room for noise.
+    assert event_rates["microshroud"] > 0.8 * event_rates["none"]
 
 
 def test_overlaps(gdml_file_for_overlap_check, request, capfd):
