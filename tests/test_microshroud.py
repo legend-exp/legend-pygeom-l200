@@ -91,11 +91,32 @@ def test_microshroud_selected_detectors():
         ({}, ValueError),
         ({"detectors": "all", "gap": 2}, ValueError),
         ({"detectors": "all", "thickness_in_mm": 30}, ValueError),
+        ({"detectors": "all", "gap_in_mm": 0.05}, ValueError),
+        ({"detectors": "all", "top_gap_in_mm": 0.01}, ValueError),
     ],
 )
 def test_microshroud_invalid(cfg, error):
     with pytest.raises(error):
         _construct(hpge_microshrouds=cfg)
+
+
+def test_microshroud_top_gap_reduced(caplog):
+    # no detector unit has 100 mm above the detector: every top gap is reduced to the space available
+    reg = _construct(hpge_microshrouds={"detectors": "all", "top_gap_in_mm": 100})
+    assert any(name.startswith(PREFIX) for name in reg.physicalVolumeDict)
+    assert any(
+        "microshroud top gap of" in r.getMessage() and "reduced" in r.getMessage() for r in caplog.records
+    )
+
+
+@pytest.mark.skipif(
+    not public_geom, reason="the space around the detectors is specific to the public geometry"
+)
+def test_microshroud_no_room_above():
+    # in the public geometry, B00032D has 7.1 mm beside it but only 3.14 mm above it: a 3.1 mm film fits
+    # beside the detector, but not above it.
+    with pytest.raises(ValueError, match="no space for a microshroud top face above B00032D"):
+        _construct(hpge_microshrouds={"detectors": ["B00032D"], "thickness_in_mm": 3.1})
 
 
 def test_microshroud_ppc():

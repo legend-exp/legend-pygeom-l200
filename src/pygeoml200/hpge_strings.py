@@ -924,6 +924,13 @@ def _resolve_microshrouds(cfg: AttrsDict | None, det_names: list[str]) -> dict[s
         msg = f'hpge_microshrouds.detectors must be "all" or a list of detector names, not {detectors!r}'
         raise ValueError(msg)
     settings = AttrsDict({k: cfg.get(k, v) for k, v in MICROSHROUD_DEFAULTS.items()})
+    for key in ("gap_in_mm", "top_gap_in_mm"):
+        if settings[key] <= MICROSHROUD_CLEARANCE:
+            msg = (
+                f"hpge_microshrouds.{key} must be larger than the {MICROSHROUD_CLEARANCE} mm clearance "
+                f"to the other parts, not {settings[key]}"
+            )
+            raise ValueError(msg)
 
     if detectors == "all":
         selected = [name for name in det_names if not name.startswith("P")]
@@ -982,7 +989,10 @@ def _place_microshroud(
     limit = min(limits, key=limits.__getitem__)
     gap = min(ms.gap_in_mm, limits[limit] - clearance - t_film - det_unit.radius)
     if gap <= clearance:
-        msg = f"no space for a microshroud around {det_unit.name} (limited by the {limit})"
+        msg = (
+            f"no space for a microshroud around {det_unit.name}: {limits[limit] - det_unit.radius:.2f} mm between "
+            f"the detector side and the {limit}, for a {t_film:.3f} mm film"
+        )
         raise ValueError(msg)
     if gap < ms.gap_in_mm:
         log.warning("microshroud gap of %s reduced to %.3f mm (limited by the %s)", det_unit.name, gap, limit)
@@ -993,7 +1003,10 @@ def _place_microshroud(
     z_det_top = z_pos["det"] + det_unit.height
     top_gap = min(ms.top_gap_in_mm, z_ceiling - clearance - t_film - z_det_top)
     if top_gap <= clearance:
-        msg = f"no space for a microshroud top face above {det_unit.name}"
+        msg = (
+            f"no space for a microshroud top face above {det_unit.name}: {z_ceiling - z_det_top:.2f} mm between "
+            f"the detector top and the parts above, for a {t_film:.3f} mm film"
+        )
         raise ValueError(msg)
     if top_gap < ms.top_gap_in_mm:
         log.warning("microshroud top gap of %s reduced to %.3f mm", det_unit.name, top_gap)

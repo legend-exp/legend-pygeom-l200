@@ -62,10 +62,10 @@ properties:
             uniqueItems: true
       gap_in_mm:
         type: number
-        exclusiveMinimum: 0
+        exclusiveMinimum: 0.05
       top_gap_in_mm:
         type: number
-        exclusiveMinimum: 0
+        exclusiveMinimum: 0.05
       thickness_in_mm:
         type: number
         exclusiveMinimum: 0
