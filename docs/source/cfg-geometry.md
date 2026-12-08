@@ -68,9 +68,12 @@ Adding the watertank changes the global coordinate system's origin.
 
 ## HPGe microshrouds
 
-PEN microshrouds around single HPGe detectors can be added with the
-`hpge_microshrouds` option in the config file (they are not part of any
-deployment):
+PEN microshrouds around single HPGe detectors can be added in addition to the
+nylon minishrouds, which are unchanged: each microshroud sits inside the copper
+rods of its string, and therefore inside the string's minishroud.
+
+The microshrouds are enabled with the `hpge_microshrouds` option in the config
+file (they are not part of any deployment):
 
 ```yaml
 hpge_microshrouds:
