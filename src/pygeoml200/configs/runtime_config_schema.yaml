@@ -50,6 +50,30 @@ properties:
         type: number
     additionalProperties: false
 
+  hpge_microshrouds:
+    type: object
+    properties:
+      detectors:
+        anyOf:
+          - const: all
+          - type: array
+            items:
+              type: string
+            uniqueItems: true
+      gap_in_mm:
+        type: number
+        exclusiveMinimum: 0.05
+      top_gap_in_mm:
+        type: number
+        exclusiveMinimum: 0.05
+      thickness_in_mm:
+        type: number
+        exclusiveMinimum: 0
+      uid:
+        type: integer
+    required: [detectors]
+    additionalProperties: false
+
   extra_source:
     type: object
     properties:

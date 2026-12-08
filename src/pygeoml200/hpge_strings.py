@@ -26,6 +26,9 @@ def place_hpge_strings(hpge_metadata: TextDB, b: core.InstrumentationData) -> No
     mass_total = 0
     ch_map = b.channelmap.map("system", unique=False).get("geds", {}).values()
     strings_to_build: dict[int, dict] = {}
+    microshrouds = _resolve_microshrouds(
+        b.runtime_config.get("hpge_microshrouds"), [ch_meta.name for ch_meta in ch_map]
+    )
 
     for ch_meta in ch_map:
         # ch_meta might be a full channelmap entry, i.e. containing the merged hardware meta from
@@ -60,6 +63,7 @@ def place_hpge_strings(hpge_metadata: TextDB, b: core.InstrumentationData) -> No
             # convert the "warm" length of the rod to the (shorter) length in the cooled down state.
             hpge_extra_meta["rodlength_in_mm"] * 0.997,
             hpge_extra_meta.get("has_top_insulators", False),
+            microshrouds.get(hpge_meta.name),
             full_meta,
         )
         mass_total += hpge.mass.to("kg").m
@@ -146,6 +150,7 @@ class HPGeDetUnit:
     rodlength: float
     rodlength_cold: float
     has_top_insulators: bool
+    microshroud: AttrsDict | None
     meta: AttrsDict
 
 
@@ -171,7 +176,7 @@ def _place_front_end_and_insulators(
     lid = string_info.cable_lid if is_top else None
     r_max = string_info.cable_r_max if lid is None else min(string_info.cable_r_max, lid[2])
     angle_signal = math.pi * 1 / 2.0 - string_info.rot
-    d_cable = parts_origin["signal"] + 7.5 / 2 + 0.1
+    d_cable = _signal_cable_distance(parts_origin["signal"])
     d_line = d_cable + SIGNAL_CABLE_LINE_X
     bundle = _cable_bundle_size(n_cables, thickness["cable"], d_line, r_max)
     z_end = z_pos["clamp"] + CABLE_BEND_R + det_unit.rodlength_cold - 1
@@ -281,7 +286,7 @@ def _place_front_end_and_insulators(
     hv_z_pos = z_pos["clamp" if not det_unit.name.startswith("P") else "clamp_top"]
 
     x_clamp, y_clamp = string_pos_v - parts_origin["hv"] * hv_rot_v
-    d_cable = parts_origin["hv"] - 3 + 2 * 2e-9
+    d_cable = _hv_cable_distance(parts_origin["hv"])
     x_cable, y_cable = string_pos_v - d_cable * hv_rot_v
     x_spring, y_spring = string_pos_v - (parts_origin["hv"] - 3 + 2e-9) * hv_rot_v
 
@@ -355,7 +360,7 @@ def _place_front_end_and_insulators(
             @ np.array([np.cos(copper_rod_th), np.sin(copper_rod_th)])
         )
         delta_insulator = (
-            (string_info.meta.rod_radius_in_mm - (16.5 / 2.0 - 1.5))
+            (string_info.meta.rod_radius_in_mm - (INSULATOR_LENGTH / 2.0 - INSULATOR_HOLE_OFFSET))
             * string_info.rot_m
             @ np.array([np.cos(copper_rod_th), np.sin(copper_rod_th)])
         )
@@ -441,6 +446,13 @@ def _hpge_unit_get_z(bottom: float, det_unit: HPGeDetUnit) -> tuple[dict, dict]:
     return t, z
 
 
+def _hpge_unit_pin_bottom(bottom: float, det_unit: HPGeDetUnit) -> float:
+    """Lowest z of the copper pins below the front-end clamps of a (non-PPC) unit; the lowest part of it."""
+    t, z = _hpge_unit_get_z(bottom, det_unit)
+    pin_outside = t["cu_pin"] - t["pen"] - t["clamp"]
+    return z["clamp"] + t["pen"] / 2 - pin_outside / 2 - t["cu_pin"] / 2
+
+
 # positions from center of detector to center of volume center, by baseplate type.
 # note for finding these values: the holes of the HV receptacle have 3 mm distance to the side,
 # 4 mm for signal receptacle.
@@ -457,7 +469,9 @@ def _place_hpge_unit(
     det_unit: HPGeDetUnit,
     string_info: AttrsDict,
     b: core.InstrumentationData,
+    z_ceiling: float,
 ):
+    """Place a single HPGe detector unit. ``z_ceiling`` is the lowest z of the parts above this unit."""
     thicknesses, z_pos = _hpge_unit_get_z(z_unit_bottom, det_unit)
 
     det_pv = geant4.PhysicalVolume(
@@ -535,6 +549,9 @@ def _place_hpge_unit(
 
     _place_front_end_and_insulators(det_unit, string_info, b, z_pos, thicknesses, fe_ins_origins)
 
+    if det_unit.microshroud is not None:
+        _place_microshroud(det_unit, string_info, z_pos, thicknesses, z_ceiling, b)
+
 
 def _place_hpge_string(
     string_id: int,
@@ -596,7 +613,13 @@ def _place_hpge_string(
         total_rod_length += det_unit.rodlength_cold
         z_unit_bottom = z0_string - total_rod_length
 
-        _place_hpge_unit(z_unit_bottom, det_unit, string_info, b)
+        # the copper pins of the unit above limit the space above this unit; for the topmost unit, the same
+        # distance below the upper end of the unit region is kept free.
+        z_unit_above_bottom = z_unit_bottom + det_unit.rodlength_cold
+        unit_above = string_slots.get(hpge_unit_id_in_string - 1, det_unit)
+        z_ceiling = min(z_unit_above_bottom, _hpge_unit_pin_bottom(z_unit_above_bottom, unit_above))
+
+        _place_hpge_unit(z_unit_bottom, det_unit, string_info, b, z_ceiling)
 
     # the copper rod is slightly longer after the last detector (estimate from CAD model, probably does
     # not match reality).
@@ -665,7 +688,9 @@ def _place_hpge_string(
 
     copper_rod_name = f"hpge_string_support_rod_copper_string{string_id}"
     # the rod has a radius of 1.5 mm, but this would overlap with the coarse model of the PPC top PEN ring.
-    copper_rod = geant4.solid.Tubs(copper_rod_name, 0, 1.40, copper_rod_length, 0, 2 * math.pi, b.registry)
+    copper_rod = geant4.solid.Tubs(
+        copper_rod_name, 0, COPPER_ROD_RADIUS, copper_rod_length, 0, 2 * math.pi, b.registry
+    )
     copper_rod = geant4.LogicalVolume(copper_rod, b.materials.metal_copper, copper_rod_name, b.registry)
     copper_rod.pygeom_color_rgba = (0.72, 0.45, 0.2, 1)
     for i in range(3):
@@ -769,6 +794,19 @@ MINISHROUD_THICKNESS = 0.125  # mm
 MINISHROUD_END_THICKNESS = 2 * MINISHROUD_THICKNESS
 MINISHROUD_LENGTH = (1000, 20)
 
+# Ultem insulators (see _get_insulator): a flap below the detector edge and a lip beside the detector, with the
+# hole for the copper rod at INSULATOR_HOLE_OFFSET from the outer end.
+INSULATOR_LENGTH = 16.5  # mm, radially
+INSULATOR_WIDTH = 7  # mm
+INSULATOR_HEIGHT = 5.5  # mm, flap and lip
+INSULATOR_HOLE_OFFSET = 1.5  # mm
+COPPER_ROD_RADIUS = 1.40  # mm, the real rod has 1.5 mm (see _place_hpge_string)
+
+# PEN microshrouds around single detectors (runtime config "hpge_microshrouds"), with the default values of the
+# config options. CLEARANCE is the distance to the other parts of the detector unit.
+MICROSHROUD_DEFAULTS = {"gap_in_mm": 2.0, "top_gap_in_mm": 2.0, "thickness_in_mm": 0.075, "uid": 10030}
+MICROSHROUD_CLEARANCE = 0.05  # mm
+
 
 def _get_pen_plate(
     size: str,
@@ -871,6 +909,195 @@ def _add_nms_surfaces(
     # between LAr and the NMS we need a surface in both directions.
     geant4.BorderSurface("bsurface_lar_nms_" + nms_pv.name, mother_pv, nms_pv, mats.surfaces.lar_to_tpb, reg)
     geant4.BorderSurface("bsurface_nms_lar_" + nms_pv.name, nms_pv, mother_pv, mats.surfaces.lar_to_tpb, reg)
+
+
+def _resolve_microshrouds(cfg: AttrsDict | None, det_names: list[str]) -> dict[str, AttrsDict]:
+    """Get the microshroud settings of each detector that gets one, from the ``hpge_microshrouds`` config."""
+    if cfg is None:
+        return {}
+    invalid = set(cfg.keys()) - {"detectors", *MICROSHROUD_DEFAULTS}
+    if invalid:
+        msg = f"invalid hpge_microshrouds options {sorted(invalid)}"
+        raise ValueError(msg)
+    detectors = cfg.get("detectors")
+    if detectors is None or (isinstance(detectors, str) and detectors != "all"):
+        msg = f'hpge_microshrouds.detectors must be "all" or a list of detector names, not {detectors!r}'
+        raise ValueError(msg)
+    settings = AttrsDict({k: cfg.get(k, v) for k, v in MICROSHROUD_DEFAULTS.items()})
+    for key in ("gap_in_mm", "top_gap_in_mm"):
+        if settings[key] <= MICROSHROUD_CLEARANCE:
+            msg = (
+                f"hpge_microshrouds.{key} must be larger than the {MICROSHROUD_CLEARANCE} mm clearance "
+                f"to the other parts, not {settings[key]}"
+            )
+            raise ValueError(msg)
+
+    if detectors == "all":
+        selected = [name for name in det_names if not name.startswith("P")]
+        ppcs = sorted(set(det_names) - set(selected))
+        if ppcs:
+            log.warning("no microshrouds around PPC detectors (not implemented): %s", ", ".join(ppcs))
+    else:
+        selected = list(detectors)
+        unknown = sorted(set(selected) - set(det_names))
+        if unknown:
+            msg = f"hpge_microshrouds: detectors {unknown} are not in the channel map"
+            raise ValueError(msg)
+        ppcs = [name for name in selected if name.startswith("P")]
+        if ppcs:
+            msg = f"hpge_microshrouds: microshrouds around PPC detectors {ppcs} are not implemented"
+            raise NotImplementedError(msg)
+
+    return dict.fromkeys(selected, settings)
+
+
+def _place_microshroud(
+    det_unit: HPGeDetUnit,
+    string_info: AttrsDict,
+    z_pos: dict,
+    thickness: dict,
+    z_ceiling: float,
+    b: core.InstrumentationData,
+) -> None:
+    """Place a PEN microshroud around a single detector.
+
+    No other part of the detector unit is moved. The microshroud consists of
+
+    - a bottom film lying on the PEN base plate (in the gap below the detector that the insulator flaps
+      leave), with cut-outs for the insulator flaps,
+    - a cylinder around the detector, notched where the insulators cross it,
+    - a top face above the detector, notched where it crosses the flaps of top insulators.
+
+    The cylinder radius is reduced if the requested gap does not fit inside the copper rods and the
+    vertical flat cables, and the top gap if it does not fit below the unit above (both with a warning).
+    All parts are (segments of) Tubs, separated by the safety distance.
+    """
+    ms = det_unit.microshroud
+    assert ms is not None
+    t_film = ms.thickness_in_mm
+    safety = thickness["safety"]
+    clearance = MICROSHROUD_CLEARANCE
+    rod_r = string_info.meta.rod_radius_in_mm
+    origins = FE_INS_ORIGINS[det_unit.baseplate]
+
+    # cylinder: inside the copper rods and the vertical parts of the cables of this and all lower units.
+    limits = {
+        "copper rods": rod_r - COPPER_ROD_RADIUS,
+        "signal cable": _signal_cable_distance(origins["signal"]) + SIGNAL_CABLE_LINE_X,
+        "HV cable": _hv_cable_distance(origins["hv"]) + HV_CABLE_LINE_X,
+    }
+    limit = min(limits, key=limits.__getitem__)
+    gap = min(ms.gap_in_mm, limits[limit] - clearance - t_film - det_unit.radius)
+    if gap <= clearance:
+        msg = (
+            f"no space for a microshroud around {det_unit.name}: {limits[limit] - det_unit.radius:.2f} mm between "
+            f"the detector side and the {limit}, for a {t_film:.3f} mm film"
+        )
+        raise ValueError(msg)
+    if gap < ms.gap_in_mm:
+        log.warning("microshroud gap of %s reduced to %.3f mm (limited by the %s)", det_unit.name, gap, limit)
+    r_in = det_unit.radius + gap
+    r_out = r_in + t_film
+
+    # top face: below the lowest part above this unit.
+    z_det_top = z_pos["det"] + det_unit.height
+    top_gap = min(ms.top_gap_in_mm, z_ceiling - clearance - t_film - z_det_top)
+    if top_gap <= clearance:
+        msg = (
+            f"no space for a microshroud top face above {det_unit.name}: {z_ceiling - z_det_top:.2f} mm between "
+            f"the detector top and the parts above, for a {t_film:.3f} mm film"
+        )
+        raise ValueError(msg)
+    if top_gap < ms.top_gap_in_mm:
+        log.warning("microshroud top gap of %s reduced to %.3f mm", det_unit.name, top_gap)
+    z_top_face = z_det_top + top_gap
+
+    # the insulators (see _place_front_end_and_insulators), at the angles of the copper rods.
+    flap = thickness["insulator"]
+    lip = INSULATOR_HEIGHT - flap
+    z_lip_top = z_pos["insulator"] + flap / 2 + lip
+    z_top_lip_bottom = z_pos["insulator_top"] - flap / 2 - lip
+    z_top_flap_top = z_pos["insulator_top"] + flap / 2
+    r_flap = rod_r - INSULATOR_LENGTH + INSULATOR_HOLE_OFFSET - clearance  # inner end of the flaps
+    half_width = INSULATOR_WIDTH / 2 + clearance
+    notch_angles = []
+    for i in range(3):
+        th = np.deg2rad(-30 - i * 120)
+        v = string_info.rot_m @ np.array([np.cos(th), np.sin(th)])
+        notch_angles.append(math.atan2(v[1], v[0]))
+
+    def face(name: str, z_low: float) -> list:
+        """A face of the microshroud: notched outside r_flap, if the flaps reach inside the cylinder."""
+        if r_flap >= r_out:
+            return [(name, 0, r_out, z_low, z_low + t_film, None)]
+        return [
+            (f"{name}_center", 0, r_flap - safety, z_low, z_low + t_film, None),
+            (name, r_flap, r_out, z_low, z_low + t_film, math.asin(half_width / r_flap)),
+        ]
+
+    wall_notch = math.asin(half_width / r_in)
+    z_bottom = z_pos["pen"] + thickness["pen"] / 2 + safety  # on the PEN base plate
+    z_wall = z_bottom + t_film + safety
+    z_notch_low = z_lip_top + clearance
+    pieces = face("bottom", z_bottom)
+    pieces.append(("wall_low", r_in, r_out, z_wall, z_notch_low, wall_notch))
+    if det_unit.has_top_insulators:
+        z_notch_high = z_top_lip_bottom - clearance
+        assert z_notch_low + safety < z_notch_high
+        pieces.append(("wall", r_in, r_out, z_notch_low + safety, z_notch_high - safety, None))
+        pieces.append(("wall_high", r_in, r_out, z_notch_high, z_top_face - safety, wall_notch))
+    else:
+        assert z_notch_low + safety < z_top_face - safety
+        pieces.append(("wall", r_in, r_out, z_notch_low + safety, z_top_face - safety, None))
+    if det_unit.has_top_insulators and z_top_face < z_top_flap_top + clearance:
+        pieces += face("top", z_top_face)
+    else:
+        pieces.append(("top", 0, r_out, z_top_face, z_top_face + t_film, None))
+
+    for piece, r_min, r_max, z_low, z_high, notch in pieces:
+        if notch is None:
+            segments = [(0, 2 * math.pi)]
+        else:
+            a = sorted(notch_angles)
+            segments = [(a[k] + notch, (a[(k + 1) % 3] - a[k]) % (2 * math.pi) - 2 * notch) for k in range(3)]
+        for k, (phi_start, phi_delta) in enumerate(segments):
+            name = f"hpge_assembly_microshroud_pen_{det_unit.name}_{piece}"
+            name += f"_{k}" if len(segments) > 1 else ""
+            solid = geant4.solid.Tubs(name, r_min, r_max, z_high - z_low, phi_start, phi_delta, b.registry)
+            lv = geant4.LogicalVolume(solid, b.materials.pen, name, b.registry)
+            lv.pygeom_color_rgba = (1, 1, 1, 0.3)
+            pv = geant4.PhysicalVolume(
+                [0, 0, 0],
+                [string_info.x, string_info.y, (z_low + z_high) / 2],
+                lv,
+                name,
+                b.mother_lv,
+                b.registry,
+            )
+            _add_pen_surfaces(pv, b.mother_pv, b.materials, b.registry)
+            pv.set_pygeom_active_detector(
+                RemageDetectorInfo(
+                    "scintillator", ms.uid, {}, allow_uid_reuse=True, ntuple_name="pen_microshroud"
+                )
+            )
+
+    log.debug(
+        "microshroud of %s: gap %.3f mm, top gap %.3f mm, %d volumes",
+        det_unit.name,
+        gap,
+        top_gap,
+        len(pieces),
+    )
+
+
+def _signal_cable_distance(signal_origin: float) -> float:
+    """Distance of the signal cable from the string axis, at the clamp."""
+    return signal_origin + 7.5 / 2 + 0.1
+
+
+def _hv_cable_distance(hv_origin: float) -> float:
+    """Distance of the HV cable from the string axis, at the clamp."""
+    return hv_origin - 3 + 2 * 2e-9
 
 
 # flat cables: radius of the bend from the clamp up along the string, and the distance (mm) of the bend start
@@ -1246,8 +1473,8 @@ def _get_insulator(
 
     insulator_du_holder_flap = geant4.solid.Box(
         f"{name_prefix}_flap",
-        16.5,
-        7,
+        INSULATOR_LENGTH,
+        INSULATOR_WIDTH,
         insulator_du_holder_flap_thickness,
         b.registry,
         "mm",
@@ -1260,8 +1487,8 @@ def _get_insulator(
     insulator_du_holder_clamp = geant4.solid.Box(
         f"{name_prefix}_clamp",
         top_length,
-        7,
-        5.5 - insulator_du_holder_flap_thickness,
+        INSULATOR_WIDTH,
+        INSULATOR_HEIGHT - insulator_du_holder_flap_thickness,
         b.registry,
         "mm",
     )
@@ -1274,9 +1501,10 @@ def _get_insulator(
         [
             [0, 0, 0],
             [
-                16.5 / 2.0 - top_length / 2.0,
+                INSULATOR_LENGTH / 2.0 - top_length / 2.0,
                 0,
-                (5.5 - insulator_du_holder_flap_thickness) / 2.0 + insulator_du_holder_flap_thickness / 2.0,
+                (INSULATOR_HEIGHT - insulator_du_holder_flap_thickness) / 2.0
+                + insulator_du_holder_flap_thickness / 2.0,
             ],
         ],
         b.registry,
@@ -1286,7 +1514,7 @@ def _get_insulator(
         f"{name_prefix}_carving_hole",
         0,
         1.5 + safety_margin,
-        3 * 5.5,
+        3 * INSULATOR_HEIGHT,
         0,
         math.pi * 2,
         b.registry,
@@ -1298,7 +1526,7 @@ def _get_insulator(
         name_prefix,
         insulator_du_holder_without_hole,
         insulator_du_holder_carving_hole,
-        [[0, 0, 0], [16.5 / 2.0 - 1.5, 0, 0]],  # Adjust the position of the hole as needed
+        [[0, 0, 0], [INSULATOR_LENGTH / 2.0 - INSULATOR_HOLE_OFFSET, 0, 0]],
         b.registry,
     )
 
