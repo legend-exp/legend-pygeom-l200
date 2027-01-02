@@ -45,10 +45,11 @@ jobs:
       - name: Set LEGEND_METADATA variable
         run: |
           echo "LEGEND_METADATA=$GITHUB_WORKSPACE/legend-metadata" >> $GITHUB_ENV
-        # secrets are not available in PRs from forks, so do not even attempt to clone metadata.
+        # secrets are not available in PRs from forks and Dependabot, so do not even attempt to clone metadata.
         if:
-          "${{ github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.owner.login == 'legend-exp' }}"
+          "${{ github.actor != 'dependabot[bot]' && (github.event_name !=
+          'pull_request' || github.event.pull_request.head.repo.owner.login ==
+          'legend-exp') }}"
       - name: Clone legend-metadata
         uses: actions/checkout@v7
         with:
@@ -57,10 +58,11 @@ jobs:
           token: ${{ secrets.CLONE_LEGEND_METADATA }}
           path: ${{ env.LEGEND_METADATA }}
           submodules: "recursive"
-        # secrets are not available in PRs from forks, so do not even attempt to clone metadata.
+        # secrets are not available in PRs from forks and Dependabot, so do not even attempt to clone metadata.
         if:
-          "${{ github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.owner.login == 'legend-exp' }}"
+          "${{ github.actor != 'dependabot[bot]' && (github.event_name !=
+          'pull_request' || github.event.pull_request.head.repo.owner.login ==
+          'legend-exp') }}"
 
       - name: Run unit tests
         run: |
@@ -80,10 +82,11 @@ jobs:
       - name: Set LEGEND_METADATA variable
         run: |
           echo "LEGEND_METADATA=$GITHUB_WORKSPACE/legend-metadata" >> $GITHUB_ENV
-        # secrets are not available in PRs from forks, so do not even attempt to clone metadata.
+        # secrets are not available in PRs from forks and Dependabot, so do not even attempt to clone metadata.
         if:
-          "${{ github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.owner.login == 'legend-exp' }}"
+          "${{ github.actor != 'dependabot[bot]' && (github.event_name !=
+          'pull_request' || github.event.pull_request.head.repo.owner.login ==
+          'legend-exp') }}"
       - name: Clone legend-metadata
         uses: actions/checkout@v7
         with:
@@ -92,10 +95,11 @@ jobs:
           token: ${{ secrets.CLONE_LEGEND_METADATA }}
           path: ${{ env.LEGEND_METADATA }}
           submodules: "recursive"
-        # secrets are not available in PRs from forks, so do not even attempt to clone metadata.
+        # secrets are not available in PRs from forks and Dependabot, so do not even attempt to clone metadata.
         if:
-          "${{ github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.owner.login == 'legend-exp' }}"
+          "${{ github.actor != 'dependabot[bot]' && (github.event_name !=
+          'pull_request' || github.event.pull_request.head.repo.owner.login ==
+          'legend-exp') }}"
 
       - name: Run tests
         run: |
@@ -116,10 +120,11 @@ jobs:
       - name: Set LEGEND_METADATA variable
         run: |
           echo "LEGEND_METADATA=$GITHUB_WORKSPACE/legend-metadata" >> $GITHUB_ENV
-        # secrets are not available in PRs from forks, so do not even attempt to clone metadata.
+        # secrets are not available in PRs from forks and Dependabot, so do not even attempt to clone metadata.
         if:
-          "${{ github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.owner.login == 'legend-exp' }}"
+          "${{ github.actor != 'dependabot[bot]' && (github.event_name !=
+          'pull_request' || github.event.pull_request.head.repo.owner.login ==
+          'legend-exp') }}"
       - name: Clone legend-metadata
         uses: actions/checkout@v7
         with:
@@ -128,10 +133,11 @@ jobs:
           token: ${{ secrets.CLONE_LEGEND_METADATA }}
           path: ${{ env.LEGEND_METADATA }}
           submodules: "recursive"
-        # secrets are not available in PRs from forks, so do not even attempt to clone metadata.
+        # secrets are not available in PRs from forks and Dependabot, so do not even attempt to clone metadata.
         if:
-          "${{ github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.owner.login == 'legend-exp' }}"
+          "${{ github.actor != 'dependabot[bot]' && (github.event_name !=
+          'pull_request' || github.event.pull_request.head.repo.owner.login ==
+          'legend-exp') }}"
 
       - name: Generate Report
         run: |
@@ -158,10 +164,11 @@ jobs:
       - name: Set LEGEND_METADATA variable
         run: |
           echo "LEGEND_METADATA=$GITHUB_WORKSPACE/legend-metadata" >> $GITHUB_ENV
-        # secrets are not available in PRs from forks, so do not even attempt to clone metadata.
+        # secrets are not available in PRs from forks and Dependabot, so do not even attempt to clone metadata.
         if:
-          "${{ github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.owner.login == 'legend-exp' }}"
+          "${{ github.actor != 'dependabot[bot]' && (github.event_name !=
+          'pull_request' || github.event.pull_request.head.repo.owner.login ==
+          'legend-exp') }}"
       - name: Clone legend-metadata
         uses: actions/checkout@v7
         with:
@@ -170,10 +177,11 @@ jobs:
           token: ${{ secrets.CLONE_LEGEND_METADATA }}
           path: ${{ env.LEGEND_METADATA }}
           submodules: "recursive"
-        # secrets are not available in PRs from forks, so do not even attempt to clone metadata.
+        # secrets are not available in PRs from forks and Dependabot, so do not even attempt to clone metadata.
         if:
-          "${{ github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.owner.login == 'legend-exp' }}"
+          "${{ github.actor != 'dependabot[bot]' && (github.event_name !=
+          'pull_request' || github.event.pull_request.head.repo.owner.login ==
+          'legend-exp') }}"
 
       - name: Setup build environment
         run: |
